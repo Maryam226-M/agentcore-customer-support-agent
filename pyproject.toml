@@ -1,0 +1,21 @@
+[project]
+name = "csai"
+version = "0.1.0"
+description = "Customer support AI agent — Bedrock AgentCore + Strands (nanodegree project)"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    # Versions pinned to a constellation verified to work together (Nov 2026).
+    # Do NOT upgrade strands-agents-tools to >=0.9.0: that release REMOVED the
+    # strands_tools.browser.AgentCoreBrowser tool this project imports.
+    "boto3==1.44.10",
+    "PyYAML",
+    "bedrock-agentcore==1.27.0",
+    "bedrock-agentcore-starter-toolkit==0.3.14",
+    "chardet>=6.0.0.post1",
+    "nest-asyncio>=1.6.0",
+    "playwright>=1.58.0",
+    "strands-agents==1.66.0",
+    "strands-agents-tools==0.8.12",
+    "urllib3>=2.6.3",
+]

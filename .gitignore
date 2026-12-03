@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+.bedrock_agentcore.yaml
+.env
+main_starter_backup.py
+pyproject_starter_backup.toml
