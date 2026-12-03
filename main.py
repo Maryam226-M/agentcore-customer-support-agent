@@ -41,9 +41,18 @@ from strands_tools.browser import AgentCoreBrowser
 logging.basicConfig(level=logging.WARNING)
 logger = logging.getLogger("CSAI_Agent")
 
+# ── Optional: bundled native libraries for Playwright's Node driver ──────────
+# If you package libatomic.so.1 (ARM64) in a "runtime_libs/" folder inside the
+# deployment archive, this makes it visible to Playwright's subprocess.
+# Harmless if the folder does not exist.
+_RUNTIME_LIBS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtime_libs")
+if os.path.isdir(_RUNTIME_LIBS):
+    _existing = os.environ.get("LD_LIBRARY_PATH", "")
+    os.environ["LD_LIBRARY_PATH"] = (
+        _RUNTIME_LIBS + (os.pathsep + _existing if _existing else "")
+    )
+
 # ── TODO 1 — App Initialisation ───────────────────────────────────────────────
-# Exactly one BedrockAgentCoreApp instance per deployment. It registers the
-# ASGI server that AgentCore Runtime calls for every incoming request.
 app = BedrockAgentCoreApp()
 
 
@@ -52,19 +61,6 @@ os.environ["BYPASS_TOOL_CONSENT"] = "true"
 
 
 # ── TODO 2 — Configuration ────────────────────────────────────────────────────
-# Replace the placeholder strings with your actual AWS resource values.
-# You collected these in the infrastructure setup section of the project instructions.
-#
-# GATEWAY_URL format: https://<alias>.gateway.bedrock-agentcore.<region>.amazonaws.com/mcp
-# This starter uses an unsigned MCP connection and therefore assumes the
-# project Gateway is configured with the NONE authorizer.
-# KB_ID       format: 10-character alphanumeric string from the KB console
-# REGION:     your AWS region, e.g. "us-east-1"
-# MEMORY_ID   format: shown in the AgentCore Memory console
-#
-# IMPORTANT: keep these as plain string literals — setup_permissions.py
-# reads them out of this file with a simple text scan.
-
 GATEWAY_URL = "https://customersupportgateway-hju82jmuvo.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp"
 KB_ID       = "IXMW2PWT3S"
 REGION      = "us-east-1"
@@ -74,13 +70,8 @@ MEMORY_ID   = "CustomerSupportMemory-GDEJ2W4Wnv"
 # ── TODO 3 — Model and Clients ────────────────────────────────────────────────
 model_id = "global.amazon.nova-2-lite-v1:0"
 
-# BedrockModel wraps the Amazon Nova Lite model behind the Converse API.
 model = BedrockModel(model_id=model_id)
 
-# MemoryClient is the high-level client for AgentCore Memory (retrieve + save).
-# bedrock-agent-runtime exposes the Knowledge Base Retrieve API used for RAG.
-# Both need a valid REGION string — fail with a helpful message if TODO 2
-# above has not been completed yet.
 try:
     memory_client = MemoryClient(region_name=REGION)
     _bedrock_runtime = boto3.client("bedrock-agent-runtime", region_name=REGION)
@@ -98,11 +89,8 @@ def get_namespaces(mem_client: MemoryClient, memory_id: str) -> Dict:
     namespaces: Dict = {}
 
     for strategy in strategies:
-        # The API renamed strategy fields over time; support both spellings.
         strategy_type = strategy.get("type") or strategy.get("memoryStrategyType") or "UNKNOWN"
 
-        # Current field name is namespaceTemplates (list of strings); older
-        # memory resources used the legacy `namespaces` field instead.
         templates = strategy.get("namespaceTemplates") or []
         if not templates:
             templates = strategy.get("namespaces") or []
@@ -118,12 +106,7 @@ CONTEXT_HEADER = "Customer Context:"
 
 
 class MemoryHook(HookProvider):
-    """Long-term memory hook for the customer support agent.
-
-    Before the model runs, relevant long-term memories are looked up in every
-    strategy namespace and prepended to the user message. After the agent
-    responds, the completed turn is saved so future sessions can recall it.
-    """
+    """Long-term memory hook for the customer support agent."""
 
     def __init__(
         self,
@@ -136,19 +119,10 @@ class MemoryHook(HookProvider):
         self.session_id = session_id
         self.memory_client = memory_client
         self.memory_id = memory_id
-        # e.g. {"SEMANTIC": "cs_agent/{actorId}/facts",
-        #        "USER_PREFERENCE": "cs_agent/{actorId}/preferences"}
         self.namespaces = get_namespaces(memory_client, memory_id)
-
-    # -- helpers -------------------------------------------------------------
 
     @staticmethod
     def _plain_text(message: Dict):
-        """Return the text of a message's first text block, or None.
-
-        Tool results and non-text blocks (toolUse / toolResult / images) are
-        ignored so only real customer or assistant prose counts.
-        """
         for block in message.get("content") or []:
             if isinstance(block, dict) and "text" in block and "toolResult" not in block:
                 return block["text"]
@@ -156,25 +130,14 @@ class MemoryHook(HookProvider):
 
     @staticmethod
     def _strip_context_prefix(text: str) -> str:
-        """Remove the prepended 'Customer Context:' block from a user message.
-
-        The hook enriches messages with 'Customer Context:\\n<memories>\\n\\n
-        <original>'. Only the original query should be stored in memory,
-        otherwise retrieved memories would be re-saved every turn.
-        """
         if text.startswith(CONTEXT_HEADER):
             parts = text.split("\n\n", 1)
             if len(parts) == 2:
                 return parts[1]
         return text
 
-    # -- hooks ---------------------------------------------------------------
-
     def retrieve_customer_context(self, event: MessageAddedEvent):
-        """Retrieve relevant memories and prepend them to the user message."""
         message = event.message
-
-        # Only react to plain-text user messages, never tool results.
         if message.get("role") != "user":
             return
         query = self._plain_text(message)
@@ -198,7 +161,6 @@ class MemoryHook(HookProvider):
             for memory in memories:
                 text = (memory.get("content") or {}).get("text", "")
                 if text:
-                    # Tag each memory with the strategy type that produced it.
                     lines.append(f"[{strategy_type}] {text}")
 
         if lines:
@@ -206,13 +168,10 @@ class MemoryHook(HookProvider):
             message["content"][0]["text"] = f"{context}\n\n{query}"
 
     def save_support_interaction(self, event: AfterInvocationEvent):
-        """Save the completed turn to memory after the agent responds."""
         messages = event.agent.messages
         user_query = None
         assistant_response = None
 
-        # Walk backwards: the last plain-text assistant message is the final
-        # answer, and the last plain-text user message before it is the query.
         for message in reversed(messages):
             text = self._plain_text(message)
             if text is None:
@@ -238,7 +197,6 @@ class MemoryHook(HookProvider):
             logger.warning("Failed to save interaction to memory: %s", error)
 
     def register_hooks(self, registry: HookRegistry) -> None:  # type: ignore
-        """Register both memory callbacks."""
         registry.add_callback(MessageAddedEvent, self.retrieve_customer_context)
         registry.add_callback(AfterInvocationEvent, self.save_support_interaction)
 
@@ -257,7 +215,6 @@ def search_knowledge_base(query: str) -> str:
     Returns:
         Relevant information retrieved from the knowledge base
     """
-    # Guard clause: fail with a clear message when the KB is not configured.
     if not KB_ID or KB_ID.startswith("<"):
         return (
             "Knowledge base not configured. Set KB_ID in main.py to your "
@@ -278,7 +235,6 @@ def search_knowledge_base(query: str) -> str:
     if not results:
         return "No relevant information found in the knowledge base for that question."
 
-    # Join the retrieved chunks into one formatted string for the model.
     chunks = [
         result["content"]["text"]
         for result in results
@@ -290,13 +246,6 @@ def search_knowledge_base(query: str) -> str:
 
 
 # ── TODO 7 — Loyalty Discount Tool (Code Interpreter) ────────────────────────
-# Business rules (from the loyalty program section of the knowledge base):
-#   • Earning: 1 point per $1 (standard), 2x for devices, 5x for Amazon Fresh
-#   • Redeeming: 100 points = $1, minimum redemption 500 points
-#   • Redemption is floored to the nearest 500 and capped at 50% of the order
-#   • Tier discounts: Silver 0%, Gold 10%, Platinum 15% — applied to the
-#     subtotal that remains after points are redeemed
-
 @tool
 def calculate_loyalty_discount(
     loyalty_points: int,
@@ -308,6 +257,15 @@ def calculate_loyalty_discount(
     Calculate the loyalty discount for a customer order using the
     AgentCore Code Interpreter. Runs exact arithmetic in a secure sandbox.
 
+    Rules applied (in order):
+      1. Points are redeemed in blocks of 500 (100 points = $1), capped at
+         50% of the order total.
+      2. The tier discount (Silver 0%, Gold 10%, Platinum 15%) is applied to
+         the subtotal AFTER points redemption.
+      3. New points are earned on the FINAL amount paid (not the original
+         order total) at the category rate: standard 1, device 2, fresh 5
+         points per $1. Fractions of a point are rounded DOWN.
+
     Args:
         loyalty_points:   Customer's current points balance
         tier:             Customer tier — Silver, Gold, or Platinum
@@ -317,25 +275,20 @@ def calculate_loyalty_discount(
     Returns:
         Full discount breakdown and final price
     """
-    # Self-contained program: the sandbox receives the business rules and the
-    # injected arguments, computes everything, and prints a JSON result.
     code = f'''
 import json, math
 
-# Business rules encoded here so the sandbox is fully self-contained.
 earn_rates = {{"standard": 1, "device": 2, "fresh": 5}}
 tier_rates = {{"Silver": 0.00, "Gold": 0.10, "Platinum": 0.15}}
 
 loyalty_points    = {int(loyalty_points)}
-tier              = {str(tier)!r}
+tier              = {str(tier).strip().title()!r}
 order_total       = {float(order_total)!r}
-product_category  = {str(product_category).lower()!r}
+product_category  = {str(product_category).strip().lower()!r}
 
 tier_rate   = tier_rates.get(tier, 0.00)
 earn_rate   = earn_rates.get(product_category, 1)
 
-# Redeemable points: minimum 500, floored to the nearest 500, and never
-# worth more than 50% of the order (100 points = $1).
 points_cap      = (math.floor(order_total * 0.50 * 100) // 500) * 500
 points_redeemed = (loyalty_points // 500) * 500
 points_redeemed = max(min(points_redeemed, points_cap), 0)
@@ -346,29 +299,32 @@ points_value            = points_redeemed / 100.0
 subtotal_after_points   = max(order_total - points_value, 0.0)
 tier_discount_amount    = round(subtotal_after_points * tier_rate, 2)
 final_total             = round(subtotal_after_points - tier_discount_amount, 2)
-points_earned           = int(round(order_total * earn_rate))
-remaining_points        = loyalty_points - points_redeemed + points_earned
+
+# Points are earned on the FINAL amount paid; fractions are rounded down.
+points_earned           = int(math.floor(final_total * earn_rate + 1e-9))
+points_balance_before   = loyalty_points - points_redeemed
+remaining_points        = points_balance_before + points_earned
 total_savings           = round(points_value + tier_discount_amount, 2)
 
 result = {{
-    "order_total":             round(order_total, 2),
-    "points_redeemed":         points_redeemed,
-    "points_discount_value":   round(points_value, 2),
-    "tier_discount_pct":       round(tier_rate * 100, 1),
-    "tier_discount_amount":    tier_discount_amount,
-    "subtotal_after_points":   round(subtotal_after_points, 2),
-    "final_total":             final_total,
-    "total_savings":           total_savings,
-    "points_earned":           points_earned,
-    "remaining_points":        remaining_points,
-    "tier":                    tier,
-    "product_category":        product_category,
+    "order_total":                    round(order_total, 2),
+    "points_redeemed":                points_redeemed,
+    "points_discount_value":          round(points_value, 2),
+    "tier_discount_pct":              round(tier_rate * 100, 1),
+    "tier_discount_amount":           tier_discount_amount,
+    "subtotal_after_points":          round(subtotal_after_points, 2),
+    "final_total":                    final_total,
+    "total_savings":                  total_savings,
+    "points_earned":                  points_earned,
+    "points_balance_before_earning":  points_balance_before,
+    "remaining_points":               remaining_points,
+    "tier":                           tier,
+    "product_category":               product_category,
 }}
 print(json.dumps(result))
 '''
 
     try:
-        # Run the program in the secure AgentCore code sandbox.
         with code_session(REGION) as interpreter:
             response = interpreter.invoke(
                 "executeCode",
@@ -385,11 +341,9 @@ print(json.dumps(result))
         raise RuntimeError("Code Interpreter returned no result event")
 
     except Exception as error:
-        # Fallback: when the sandbox is unavailable, at least apply the tier
-        # discount locally so the customer still gets a useful answer.
         logger.warning("Code Interpreter unavailable (%s); using fallback", error)
         tier_rates = {"Silver": 0.00, "Gold": 0.10, "Platinum": 0.15}
-        tier_rate = tier_rates.get(str(tier).title(), 0.00)
+        tier_rate = tier_rates.get(str(tier).strip().title(), 0.00)
         discount_amount = round(float(order_total) * tier_rate, 2)
         final_total = round(float(order_total) - discount_amount, 2)
         return json.dumps(
@@ -420,13 +374,25 @@ get_return_label).
 program rules: use search_knowledge_base.
 - Exact loyalty discount or points math: always use calculate_loyalty_discount. \
 Never do discount arithmetic in your head.
-- Current information from a live external web page: use the browser tool.
+- Current information from a live external web page: use the browser tool. \
+When using the browser, you MUST first initialize a session with a valid session_name. \
+The session_name must be lowercase letters, numbers, and hyphens only \
+(pattern: ^[a-z0-9-]+$), between 10 and 36 characters long. \
+For example: "udacity-scrape-01".
 
 Guidelines:
 - If a "Customer Context:" block is present in the user message, use it to \
 personalize your answer (name, tier, preferences).
 - Answer with the concrete facts from tool results (IDs, statuses, dates, amounts). \
 Never invent order IDs, prices, or policy details.
+- If search_knowledge_base fails or returns nothing, say you could not retrieve \
+that information. Do NOT answer policy, warranty, or product questions from \
+general knowledge.
+- Before initiating a refund, call get_order to confirm the order amount. Report \
+the exact amount returned by the refund tool, and never call a $0 refund a \
+"full refund".
+- Always show the raw numbers from calculate_loyalty_discount: points_redeemed, \
+final_total, points_earned, and remaining_points.
 - Keep responses concise and structured; prefer short bullet lists over long prose.
 - If a tool fails or returns nothing, say so honestly and suggest a next step."""
 
@@ -435,11 +401,6 @@ Never invent order IDs, prices, or policy details.
 async def invoke(payload, context=None):
     """
     Main handler called by AgentCore for every incoming request.
-
-    Expected payload keys:
-      prompt      (str, required) — the customer's message
-      customer_id (str, optional) — unique customer identifier
-      session_id  (str, optional) — session identifier; generated if absent
     """
     try:
         user_input = payload.get("prompt") or payload.get("user_input") or ""
@@ -449,7 +410,6 @@ async def invoke(payload, context=None):
         if not user_input:
             return "No prompt found in the request. Send {\"prompt\": \"...\"}."
 
-        # Per-request hook bound to this customer and session.
         hook = MemoryHook(
             actor_id=actor_id,
             session_id=session_id,
@@ -457,13 +417,10 @@ async def invoke(payload, context=None):
             memory_id=MEMORY_ID,
         )
 
-        # Live web access through the AgentCore Browser sandbox.
         agent_core_browser = AgentCoreBrowser(region=REGION)
 
         tools = [search_knowledge_base, calculate_loyalty_discount, agent_core_browser.browser]
 
-        # Connect to the AgentCore Gateway and load its MCP tools. The session
-        # stays open inside the `with` block so the agent can call the tools.
         gateway_client = MCPClient(lambda: streamable_http_client(GATEWAY_URL))
         with gateway_client:
             gateway_tools = gateway_client.list_tools_sync()
@@ -478,7 +435,6 @@ async def invoke(payload, context=None):
 
             result = await agent.invoke_async(user_input)
 
-            # Return the text from the first text content block of the response.
             for block in result.message.get("content", []):
                 if isinstance(block, dict) and "text" in block:
                     return block["text"]
@@ -498,11 +454,6 @@ def main():
     response = asyncio.run(invoke(json.loads(args.payload)))
     print(response)
 
-
-if __name__ == "__main__":
-    app.run()
-    # Uncomment the line below and comment app.run() for local CLI testing:
-    # main()
 
 if __name__ == "__main__":
     app.run()
