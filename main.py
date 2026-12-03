@@ -65,10 +65,10 @@ os.environ["BYPASS_TOOL_CONSENT"] = "true"
 # IMPORTANT: keep these as plain string literals — setup_permissions.py
 # reads them out of this file with a simple text scan.
 
-GATEWAY_URL = "<gateway_url>"   # TODO: Replace with your Gateway URL
-KB_ID       = "<kbid>"          # TODO: Replace with your Knowledge Base ID
-REGION      = "<region>"        # TODO: Replace with your AWS region
-MEMORY_ID   = "<mem_id>"        # TODO: Replace with your Memory ID
+GATEWAY_URL = "https://customersupportgateway-hju82jmuvo.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp"
+KB_ID       = "IXMW2PWT3S"
+REGION      = "us-east-1"
+MEMORY_ID   = "CustomerSupportMemory-GDEJ2W4Wnv"
 
 
 # ── TODO 3 — Model and Clients ────────────────────────────────────────────────
