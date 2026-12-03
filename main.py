@@ -503,3 +503,8 @@ if __name__ == "__main__":
     app.run()
     # Uncomment the line below and comment app.run() for local CLI testing:
     # main()
+
+if __name__ == "__main__":
+    app.run()
+    # Uncomment the line below and comment app.run() for local CLI testing:
+    # main()
