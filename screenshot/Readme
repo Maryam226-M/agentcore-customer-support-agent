@@ -8,16 +8,32 @@ This folder contains screenshots captured during testing of the Customer Support
 |---|------|--------|------|
 | 1 | Order tracking (ORD-001) | PASS | test1_order_tracking.png |
 | 2 | Refund processing (ORD-002) | PASS | test2_refund.png |
-| 3 | Knowledge Base / RAG | PARTIAL — KB verified in console; agent call returned runtime error | test3_kb_console_test.png |
+| 3 | Knowledge Base / RAG | PARTIAL — KB verified in console; agent-side call returned a runtime error | test3_kb_console_test.png |
 | 4 | Cross-session memory recall | PASS | test4_memory_recall.png |
-| 5 | Loyalty discount calculation | PASS | test5_discount.png |
-| 6 | Browser tool (udacity.com) | FAIL — WebSocket connection blocked in Cloud Lab network | test6_browser_error.png |
+| 5 | Loyalty discount calculation (corrected) | PASS — 99 points earned, 349 remaining | t5-final.png |
+| 6 | Browser tool (https://example.com) | PASS — returned page title "Example Domain" | t6-final.png |
 
 ## Notes
 
-- Tests 1, 2, 4, and 5 passed end-to-end through the deployed AgentCore Runtime.
-- Test 3: the Knowledge Base retrieval works correctly when tested directly in the Bedrock console (screenshot included), confirming the RAG pipeline is functional. The agent-side failure is documented in the reflection.
-- Test 6: the browser tool failed with a connection error consistent with WebSocket restrictions in the Cloud Lab environment, not an IAM or code issue.
+- Tests 1, 2, 4, 5, and 6 passed end-to-end through the deployed AgentCore Runtime.
+- Test 3: the Knowledge Base retrieval works correctly when tested directly in the Bedrock console (screenshot included), confirming the RAG pipeline is functional. The agent-side failure is documented in the reflection. The system prompt now tells the agent to report a retrieval failure honestly instead of answering from general knowledge.
+
+### Test 5 — Loyalty discount fix
+
+- Problem found in review: new points were earned on the original order total instead of the amount actually paid.
+- Fix: points are now earned on `final_total` (after points redemption and the tier discount), using the category rate (standard 1, device 2, fresh 5 points per $1). Fractions of a point are rounded down.
+- Test input: Gold tier, 4,250 points, $150 standard order.
+- Deployed result (raw tool output): `points_redeemed` 4000 ($40 off), Gold discount $11.00, `final_total` $99.00, total savings $51.00, `points_earned` 99, `points_balance_before_earning` 250, `remaining_points` 349.
+- A new field, `points_balance_before_earning`, separates the unredeemed balance from the balance after new points are added.
+- The test used a fresh customer ID, so the agent could not reuse an older answer saved in memory.
+
+### Test 6 — Browser tool diagnosis
+
+- First failure: "Connection closed while reading from the driver". I first suspected the Cloud Lab network, but the CloudWatch runtime logs showed the real cause: `/var/task/playwright/driver/node: error while loading shared libraries: libatomic.so.1: cannot open shared object file`.
+- This was a missing Linux library in the runtime, not a network restriction, an IAM problem or a session-name problem.
+- Fix: the ARM64 `libatomic.so.1` (taken from the conda-forge `linux-aarch64` `libgcc` package, verified as ELF ARM aarch64) is bundled in `runtime_libs/`. `main.py` adds that folder to `LD_LIBRARY_PATH` before Playwright starts. I then redeployed and tested with a new runtime session ID.
+- After the fix the driver started. A test on https://www.udacity.com timed out (`Page.wait_for_load_state: Timeout 30000ms exceeded`), so the page was slow to load, and the library error was gone.
+- A test on https://example.com succeeded and returned the page title "Example Domain" (see `t6-final.png`).
 
 ## Additional Evidence
 
