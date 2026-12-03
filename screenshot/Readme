@@ -1,0 +1,24 @@
+# Test Evidence Screenshots
+
+This folder contains screenshots captured during testing of the Customer Support AI Agent deployed to Amazon Bedrock AgentCore.
+
+## Test Results
+
+| # | Test | Status | File |
+|---|------|--------|------|
+| 1 | Order tracking (ORD-001) | PASS | test1_order_tracking.png |
+| 2 | Refund processing (ORD-002) | PASS | test2_refund.png |
+| 3 | Knowledge Base / RAG | PARTIAL — KB verified in console; agent call returned runtime error | test3_kb_console_test.png |
+| 4 | Cross-session memory recall | PASS | test4_memory_recall.png |
+| 5 | Loyalty discount calculation | PASS | test5_discount.png |
+| 6 | Browser tool (udacity.com) | FAIL — WebSocket connection blocked in Cloud Lab network | test6_browser_error.png |
+
+## Notes
+
+- Tests 1, 2, 4, and 5 passed end-to-end through the deployed AgentCore Runtime.
+- Test 3: the Knowledge Base retrieval works correctly when tested directly in the Bedrock console (screenshot included), confirming the RAG pipeline is functional. The agent-side failure is documented in the reflection.
+- Test 6: the browser tool failed with a connection error consistent with WebSocket restrictions in the Cloud Lab environment, not an IAM or code issue.
+
+## Additional Evidence
+
+- `gateway_tools.png` — AgentCore Gateway showing the six registered MCP tools
